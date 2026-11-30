@@ -241,6 +241,24 @@ def _extraer_nombre_de_filename(
     return None
 
 
+def _nombre_ascii(texto: str) -> str:
+    """Quita tildes/ñ y caracteres raros (Supabase Storage solo acepta claves ASCII)."""
+    import unicodedata
+    sin_tildes = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", sin_tildes).strip("_")
+
+
+def _fecha_llamada_de_filename(filename: str) -> Optional[str]:
+    """Fecha de la grabación desde el nombre de Teams (…-20260701_191553-…) → '2026-07-01'."""
+    m = re.search(r"-(\d{4})(\d{2})(\d{2})_\d{6}", filename)
+    if not m:
+        return None
+    try:
+        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).date().isoformat()
+    except ValueError:
+        return None
+
+
 # ── Validación de calidad antes de generar PDF ───────────────────────────────
 def _evaluacion_valida(reporte: dict) -> bool:
     """
@@ -296,8 +314,7 @@ class BatchProcessor:
         if not self.db.disponible:
             return None
         try:
-            nombre_seguro = nombre_asesor.replace(" ", "_").replace("/", "-")
-            storage_filename = f"{opp_id}_{nombre_seguro}.pdf"
+            storage_filename = f"{opp_id}_{_nombre_ascii(nombre_asesor)}.pdf"
             with open(pdf_path, "rb") as f:
                 self.db._client.storage.from_("Reportes_PDF").upload(
                     path=storage_filename,
@@ -431,6 +448,7 @@ class BatchProcessor:
                 texto_crudo=texto,
                 contexto_usuario=None,
                 audio_features=audio_features,
+                fecha_llamada=_fecha_llamada_de_filename(archivo.name),
             )
         except Exception as e:
             self.logger.error(f"   Error en análisis: {e}")
@@ -468,7 +486,9 @@ class BatchProcessor:
         storage_path = None
         if _evaluacion_valida(reporte):
             from centauro.reports import generar_pdf
-            pdf_filename = f"Reporte_{archivo.stem}_v3.pdf"
+            # Nombre corto: con el título completo de la grabación la ruta superaba
+            # el límite de 260 caracteres de Windows y el PDF no se generaba.
+            pdf_filename = f"Reporte_{opp_id}_{_nombre_ascii(nombre_final)}_v3.pdf"
             pdf_dir = settings.OUTPUTS_DIR / "Reportes_PDF"
             pdf_dir.mkdir(parents=True, exist_ok=True)
             pdf_path = pdf_dir / pdf_filename

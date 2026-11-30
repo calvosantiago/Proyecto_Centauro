@@ -25,6 +25,22 @@ def _normalizar_nombre(nombre: str) -> str:
     return ' '.join(sin_acentos.lower().split())
 
 
+def _fecha_iso_o_none(valor) -> Optional[str]:
+    """
+    Devuelve el valor solo si es una fecha/hora ISO válida (la columna
+    fecha_seguimiento es TIMESTAMPTZ). El agente de Cierre a veces devuelve
+    texto libre ("viernes a esta misma hora") y Supabase rechazaría la fila
+    entera, perdiendo la evaluación. En ese caso se guarda None.
+    """
+    if not valor or not isinstance(valor, str):
+        return None
+    try:
+        datetime.fromisoformat(valor.strip().replace("Z", "+00:00"))
+        return valor.strip()
+    except ValueError:
+        return None
+
+
 class DatabaseManager:
     """
     Gestor de operaciones con Supabase.
@@ -217,7 +233,7 @@ class DatabaseManager:
             "objetivo_del_lead": resumen.get("objetivo_del_lead"),
             "factor_determinante_compra": resumen.get("factor_determinante_compra"),
             "barreras_principales": " | ".join(barreras) if barreras else None,
-            "fecha_seguimiento": resumen.get("fecha_seguimiento"),
+            "fecha_seguimiento": _fecha_iso_o_none(resumen.get("fecha_seguimiento")),
             "reporte_pdf_path": reporte_pdf_path,
             "storage_path": storage_path,
             "email_enviado": False,
@@ -317,7 +333,7 @@ class DatabaseManager:
             "objetivo_del_lead": resumen.get("objetivo_del_lead"),
             "factor_determinante_compra": resumen.get("factor_determinante_compra"),
             "barreras_principales": " | ".join(barreras) if barreras else None,
-            "fecha_seguimiento": resumen.get("fecha_seguimiento"),
+            "fecha_seguimiento": _fecha_iso_o_none(resumen.get("fecha_seguimiento")),
             "reporte_pdf_path": reporte_pdf_path,
         }
 

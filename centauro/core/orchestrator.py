@@ -50,7 +50,7 @@ class CentauroOrchestrator:
             "modo_ejecucion": self.config.get_modo_descripcion()
         }
 
-    def analizar_entrevista_completa(self, nombre_archivo: str, texto_crudo: str, contexto_usuario: str = None, audio_features: dict = None) -> Dict:
+    def analizar_entrevista_completa(self, nombre_archivo: str, texto_crudo: str, contexto_usuario: str = None, audio_features: dict = None, fecha_llamada: str = None) -> Dict:
         # Reset stats por cada evaluación (evita acumulación entre asesores en la misma sesión)
         self.stats = {
             "llamadas_api": 0,
@@ -159,7 +159,7 @@ class CentauroOrchestrator:
 
         # --- FASE 2.5: RESUMEN CONTEXTUAL ---
         print("\n📍 FASE 2.5: Extracción de perfil del lead")
-        resumen_contextual = self._extraer_resumen_contextual(transcripcion_diarizada, cache_key)
+        resumen_contextual = self._extraer_resumen_contextual(transcripcion_diarizada, cache_key, fecha_llamada)
         self.stats["llamadas_api"] += 1
 
         # --- FASE 3: EVALUACIÓN (HÍBRIDO O INDIVIDUAL) ---
@@ -672,7 +672,7 @@ Evalúa los 2 bloques secundarios con CITAS LITERALES y sé CRÍTICO.
 
     # ========== RESUMEN CONTEXTUAL DEL LEAD ==========
 
-    def _extraer_resumen_contextual(self, transcripcion: str, cache_key: str) -> Dict:
+    def _extraer_resumen_contextual(self, transcripcion: str, cache_key: str, fecha_llamada: str = None) -> Dict:
         """
         Extrae información del perfil del lead y contexto de la llamada.
 
@@ -730,7 +730,7 @@ FORMATO JSON OBLIGATORIO:
   "objetivo_del_lead": "El objetivo PROFESIONAL del lead (qué quiere conseguir), no el nombre del programa. Ej: 'Cambio de carrera hacia análisis de datos'",
   "factor_determinante_compra": "El factor ÚNICO más importante que decidirá si el lead compra o no. Ej: 'Aprobación de financiación por la empresa', 'Comparación de precio con competencia', 'Consulta con pareja'. Sé específico, no genérico.",
   "barreras_principales": ["Barrera 1", "Barrera 2"],
-  "fecha_seguimiento": "ISO datetime del seguimiento acordado en la llamada, ej: '2026-03-25T10:00:00'. null si no se acordó fecha concreta.",
+  "fecha_seguimiento": "Fecha/hora del seguimiento acordado en formato ISO (AAAA-MM-DDTHH:MM:SS), calculada a partir de la FECHA DE LA LLAMADA que se indica abajo. null si no se acordó fecha concreta o si no se puede calcular.",
   "reconduccion_asesor": false,
   "nota_reconduccion": "Si reconduccion_asesor=true: describe brevemente el programa inicial del lead y hacia cuál lo recondujo el asesor. Ej: 'Lead llegó interesado en MBA, asesor recondujo hacia Máster en Marketing Digital por mejor encaje con su perfil'. Si false: dejar vacío."
 }
@@ -748,9 +748,25 @@ GUÍA PARA FECHA_SEGUIMIENTO:
 - Solo si en la llamada se acordó explícitamente una fecha/hora para el siguiente contacto
 - Si el asesor dijo "te llamo el martes a las 10" → extraer esa fecha/hora
 - Si no hay fecha concreta → null
+- NUNCA inventes una fecha ni copies una de ejemplo: si no puedes calcularla con seguridad → null
 """
 
+        # Ancla temporal para convertir "el martes a las 10" en una fecha concreta.
+        # Sin ella el modelo copiaba la fecha de ejemplo del prompt (2026-03-25T10:00:00).
+        if fecha_llamada:
+            from datetime import date as _date
+            dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+            try:
+                dia_semana = dias[_date.fromisoformat(fecha_llamada).weekday()]
+                bloque_fecha = f"FECHA DE LA LLAMADA: {fecha_llamada} ({dia_semana}). Calcula fecha_seguimiento a partir de esta fecha."
+            except ValueError:
+                bloque_fecha = "FECHA DE LA LLAMADA: desconocida. Si el seguimiento se acordó con una fecha relativa (\"el martes\", \"mañana\"), devuelve fecha_seguimiento = null."
+        else:
+            bloque_fecha = "FECHA DE LA LLAMADA: desconocida. Si el seguimiento se acordó con una fecha relativa (\"el martes\", \"mañana\"), devuelve fecha_seguimiento = null."
+
         prompt_usuario = f"""
+{bloque_fecha}
+
 Analiza esta transcripción y extrae el perfil del LEAD:
 
 {muestra}
