@@ -25,6 +25,41 @@ def _normalizar_nombre(nombre: str) -> str:
     return ' '.join(sin_acentos.lower().split())
 
 
+def _campos_hallazgos(resultado_evaluacion: Dict, resumen: Dict) -> Dict:
+    """
+    Campos de 'Hallazgos clave (Investigación)' tal y como salen en el PDF.
+
+    Vienen del agente de Investigación (hallazgos_del_lead), que es más completo
+    que el resumen contextual. Así Supabase y el PDF coinciden siempre.
+    Si el bloque de Investigación no trae hallazgos (fallo del agente), el factor
+    de compra cae al resumen contextual para no dejarlo vacío.
+    """
+    hallazgos = {}
+    for bloque in resultado_evaluacion.get("evaluacion_por_bloques", []) or []:
+        if not isinstance(bloque, dict):
+            continue
+        nombre = (bloque.get("bloque") or "").strip().lower()
+        if nombre in ("investigación", "investigacion"):
+            hallazgos = (
+                bloque.get("hallazgos_del_lead")
+                or (bloque.get("metadata") or {}).get("hallazgos_del_lead")
+                or {}
+            )
+            break
+
+    def _txt(clave: str) -> Optional[str]:
+        valor = hallazgos.get(clave)
+        return valor.strip() if isinstance(valor, str) and valor.strip() else None
+
+    return {
+        "factor_determinante_compra": _txt("factor_de_compra") or resumen.get("factor_determinante_compra"),
+        # 'inversion_esperada' = nombre legacy de perfil_financiero (igual que en reports.py)
+        "perfil_financiero": _txt("perfil_financiero") or _txt("inversion_esperada"),
+        "competidores": _txt("competidores"),
+        "motivacion_principal": _txt("motivacion_principal"),
+    }
+
+
 def _fecha_iso_o_none(valor) -> Optional[str]:
     """
     Devuelve el valor solo si es una fecha/hora ISO válida (la columna
@@ -231,7 +266,7 @@ class DatabaseManager:
             "archivo_origen": archivo_origen,
             "perfil_lead": resumen.get("perfil_lead"),
             "objetivo_del_lead": resumen.get("objetivo_del_lead"),
-            "factor_determinante_compra": resumen.get("factor_determinante_compra"),
+            **_campos_hallazgos(resultado_evaluacion, resumen),
             "barreras_principales": " | ".join(barreras) if barreras else None,
             "fecha_seguimiento": _fecha_iso_o_none(resumen.get("fecha_seguimiento")),
             "reporte_pdf_path": reporte_pdf_path,
@@ -331,7 +366,7 @@ class DatabaseManager:
             "archivo_origen": archivo_origen,
             "perfil_lead": resumen.get("perfil_lead"),
             "objetivo_del_lead": resumen.get("objetivo_del_lead"),
-            "factor_determinante_compra": resumen.get("factor_determinante_compra"),
+            **_campos_hallazgos(resultado_evaluacion, resumen),
             "barreras_principales": " | ".join(barreras) if barreras else None,
             "fecha_seguimiento": _fecha_iso_o_none(resumen.get("fecha_seguimiento")),
             "reporte_pdf_path": reporte_pdf_path,
